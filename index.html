@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>經典乒乓球 (Pong) 遊戲</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1f2937; /* Dark background for arcade feel */
+            user-select: none;
+        }
+
+        .container {
+            @apply flex flex-col items-center justify-center min-h-screen p-4;
+        }
+
+        #gameContainer {
+            @apply relative overflow-hidden shadow-2xl rounded-xl border-4 border-gray-600;
+            width: 95vw;
+            max-width: 600px;
+            aspect-ratio: 4 / 3; /* Classic Pong aspect ratio */
+        }
+
+        #gameCanvas {
+            @apply bg-black;
+        }
+
+        .game-btn {
+            @apply px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-lg transition duration-200 transform hover:scale-105;
+        }
+        
+        #scoreDisplay {
+            @apply flex justify-between w-full max-w-md mt-6 mb-4 text-3xl font-extrabold text-white;
+            text-shadow: 2px 2px #000;
+        }
+
+        #messageBox {
+            @apply absolute inset-0 flex flex-col items-center justify-center bg-black bg-opacity-75 z-10 p-4 rounded-xl;
+        }
+        
+        #messageBox p {
+            @apply text-white text-2xl font-bold mb-6 text-center;
+        }
+    </style>
+</head>
+<body class="container">
+
+    <h1 class="text-4xl font-extrabold text-white mb-4">經典乒乓球 (Pong)</h1>
+    
+    <!-- 分數顯示 -->
+    <div id="scoreDisplay" style="max-width: 600px; width: 95vw;">
+        <span>玩家: <span id="playerScore">0</span></span>
+        <span>電腦: <span id="aiScore">0</span></span>
+    </div>
+
+    <!-- 遊戲容器和畫布 -->
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        <div id="messageBox">
+            <p>使用 ↑↓ 鍵控制左邊球拍<br>或在行動裝置上滑動</p>
+            <button id="startButton" class="game-btn">開始遊戲</button>
+        </div>
+    </div>
+    
+    <script>
+        // --- 遊戲配置 ---
+        const PADDLE_HEIGHT = 80;
+        const PADDLE_WIDTH = 10;
+        const BALL_RADIUS = 8;
+        
+        let canvas, ctx;
+        let gameContainer;
+
+        // --- 遊戲狀態 ---
+        let player = { y: 0, score: 0, dy: 0 };
+        let ai = { y: 0, score: 0 };
+        let ball = { x: 0, y: 0, dx: 0, dy: 0, speed: 5 };
+        
+        let gameActive = false;
+        let animationFrameId;
+
+        // --- DOM 元素 ---
+        const playerScoreEl = document.getElementById('playerScore');
+        const aiScoreEl = document.getElementById('aiScore');
+        const startButton = document.getElementById('startButton');
+        const messageBox = document.getElementById('messageBox');
+        const messageText = messageBox.querySelector('p');
+
+        // --- 初始化 ---
+        
+        function init() {
+            canvas = document.getElementById('gameCanvas');
+            ctx = canvas.getContext('2d');
+            gameContainer = document.getElementById('gameContainer');
+
+            // 調整畫布尺寸以適應容器
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+            
+            // 初始化位置
+            resetGame();
+
+            startButton.addEventListener('click', startGame);
+            
+            // 鍵盤和觸控監聽
+            document.addEventListener('keydown', handleKeyDown);
+            document.addEventListener('keyup', handleKeyUp);
+            setupTouchControls();
+        }
+
+        function resizeCanvas() {
+            // 讓 Canvas 填滿父容器 (CSS 控制了容器的響應式大小)
+            canvas.width = gameContainer.clientWidth;
+            canvas.height = gameContainer.clientHeight;
+            
+            // 重新定位球拍和球 (保持比例)
+            player.y = (player.y / (canvas.height > 0 ? canvas.height : 1)) * canvas.height;
+            ai.y = (ai.y / (canvas.height > 0 ? canvas.height : 1)) * canvas.height;
+            
+            // 確保球拍在邊界內
+            player.y = Math.max(0, Math.min(canvas.height - PADDLE_HEIGHT, player.y));
+            ai.y = Math.max(0, Math.min(canvas.height - PADDLE_HEIGHT, ai.y));
+        }
+
+        function resetGame(startingPlayer = 'player') {
+            // 球拍重置
+            player.y = canvas.height / 2 - PADDLE_HEIGHT / 2;
+            ai.y = canvas.height / 2 - PADDLE_HEIGHT / 2;
+            player.dy = 0; // 停止移動
+            
+            // 球重置到中心
+            ball.x = canvas.width / 2;
+            ball.y = canvas.height / 2;
+            ball.speed = 5;
+
+            // 隨機方向
+            const directionX = startingPlayer === 'player' ? 1 : -1; // 往玩家或 AI 飛
+            ball.dx = directionX * ball.speed * (Math.random() > 0.5 ? 1 : -1);
+            ball.dy = ball.speed * (Math.random() * 2 - 1); // -5 到 5 之間的隨機 Y 速度
+        }
+
+        function startGame() {
+            if (gameActive) return;
+            
+            player.score = 0;
+            ai.score = 0;
+            playerScoreEl.textContent = '0';
+            aiScoreEl.textContent = '0';
+
+            messageBox.style.display = 'none';
+            gameActive = true;
+            resetGame('player'); // 開始時球飛向 AI
+            gameLoop();
+        }
+
+        function serveBall(startingPlayer) {
+            resetGame(startingPlayer);
+            gameActive = true;
+            if (!animationFrameId) gameLoop(); // 確保循環在運行
+        }
+        
+        function pauseGame(message) {
+            gameActive = false;
+            messageText.textContent = message;
+            startButton.textContent = "繼續";
+            messageBox.style.display = 'flex';
+        }
+        
+        function endGame(winner) {
+            gameActive = false;
+            messageText.textContent = `${winner} 獲勝! 最終比分 ${player.score} : ${ai.score}`;
+            startButton.textContent = "重新開始";
+            messageBox.style.display = 'flex';
+        }
+
+        // --- 繪製 ---
+
+        function drawRect(x, y, w, h, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(x, y, w, h);
+        }
+
+        function drawCircle(x, y, r, color) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2, false);
+            ctx.closePath();
+            ctx.fill();
+        }
+        
+        function drawNet() {
+            ctx.strokeStyle = '#374151'; // Darker gray for the net
+            ctx.lineWidth = 4;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]); // Reset line style
+        }
+
+        function drawGame() {
+            // 清空畫布
+            drawRect(0, 0, canvas.width, canvas.height, '#000'); // Black background
+
+            // 繪製中線
+            drawNet();
+
+            // 繪製球拍
+            drawRect(20, player.y, PADDLE_WIDTH, PADDLE_HEIGHT, '#fff'); // Player (Left)
+            drawRect(canvas.width - 20 - PADDLE_WIDTH, ai.y, PADDLE_WIDTH, PADDLE_HEIGHT, '#fff'); // AI (Right)
+
+            // 繪製球
+            drawCircle(ball.x, ball.y, BALL_RADIUS, '#fff');
+        }
+
+        // --- 更新 ---
+
+        function updateBall() {
+            ball.x += ball.dx;
+            ball.y += ball.dy;
+
+            // 1. 頂部/底部牆壁碰撞
+            if (ball.y - BALL_RADIUS < 0 || ball.y + BALL_RADIUS > canvas.height) {
+                ball.dy = -ball.dy;
+            }
+
+            // 2. 左邊/右邊得分
+            if (ball.x < 0) {
+                // AI 得分
+                ai.score++;
+                aiScoreEl.textContent = ai.score;
+                if (ai.score >= 10) {
+                    endGame("電腦");
+                } else {
+                    serveBall('ai'); // AI 發球
+                }
+            } else if (ball.x > canvas.width) {
+                // 玩家得分
+                player.score++;
+                playerScoreEl.textContent = player.score;
+                if (player.score >= 10) {
+                    endGame("玩家");
+                } else {
+                    serveBall('player'); // 玩家發球
+                }
+            }
+
+            // 3. 球拍碰撞
+            const playerPaddle = {
+                x: 20,
+                y: player.y,
+                width: PADDLE_WIDTH,
+                height: PADDLE_HEIGHT
+            };
+
+            const aiPaddle = {
+                x: canvas.width - 20 - PADDLE_WIDTH,
+                y: ai.y,
+                width: PADDLE_WIDTH,
+                height: PADDLE_HEIGHT
+            };
+            
+            // 檢查碰撞輔助函數
+            function checkPaddleCollision(paddle) {
+                if (
+                    ball.x - BALL_RADIUS < paddle.x + paddle.width && // 球左邊緣 < 球拍右邊緣
+                    ball.x + BALL_RADIUS > paddle.x && // 球右邊緣 > 球拍左邊緣
+                    ball.y + BALL_RADIUS > paddle.y && // 球底邊緣 > 球拍頂邊緣
+                    ball.y - BALL_RADIUS < paddle.y + paddle.height // 球頂邊緣 < 球拍底邊緣
+                ) {
+                    // 球拍擊中
+                    ball.dx = -ball.dx;
+                    ball.speed += 0.5; // 每次擊中加速
+                    
+                    // 根據擊中位置調整 Y 速度 (增加難度)
+                    const relativeIntersectY = (paddle.y + (paddle.height / 2)) - ball.y;
+                    const normalizedRelativeIntersectY = relativeIntersectY / (paddle.height / 2);
+                    ball.dy = -normalizedRelativeIntersectY * ball.speed;
+                }
+            }
+
+            checkPaddleCollision(playerPaddle);
+            checkPaddleCollision(aiPaddle);
+        }
+
+        function updatePlayer() {
+            // 更新玩家球拍位置
+            player.y += player.dy * 1.5; // 玩家移動速度略快
+            
+            // 限制在邊界內
+            player.y = Math.max(0, Math.min(canvas.height - PADDLE_HEIGHT, player.y));
+        }
+
+        function updateAI() {
+            // 基本 AI：追蹤球的 Y 座標
+            const center = ai.y + PADDLE_HEIGHT / 2;
+            const diff = ball.y - center;
+            
+            // AI 速度 (稍微慢於玩家，且帶有延遲感)
+            const aiSpeed = 3;
+            
+            if (diff > 5) { // 球在下方
+                ai.y += Math.min(aiSpeed, diff * 0.1);
+            } else if (diff < -5) { // 球在上方
+                ai.y += Math.max(-aiSpeed, diff * 0.1);
+            }
+
+            // 限制在邊界內
+            ai.y = Math.max(0, Math.min(canvas.height - PADDLE_HEIGHT, ai.y));
+        }
+
+        // --- 遊戲循環 ---
+
+        function gameLoop() {
+            if (gameActive) {
+                updatePlayer();
+                updateAI();
+                updateBall();
+                drawGame();
+            }
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        // --- 輸入處理 ---
+
+        function handleKeyDown(e) {
+            if (!gameActive) return;
+            // 玩家控制左邊球拍
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+                player.dy = -10; // 向上移動
+                e.preventDefault();
+            } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+                player.dy = 10; // 向下移動
+                e.preventDefault();
+            }
+        }
+
+        function handleKeyUp(e) {
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || 
+                e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+                player.dy = 0; // 停止移動
+                e.preventDefault();
+            }
+        }
+        
+        // 觸控控制（簡單的 Y 軸滑動）
+        function setupTouchControls() {
+            let startY = 0;
+
+            gameContainer.addEventListener('touchstart', (e) => {
+                if (!gameActive) return;
+                startY = e.touches[0].clientY;
+            }, { passive: true });
+
+            gameContainer.addEventListener('touchmove', (e) => {
+                if (!gameActive) return;
+                const touchY = e.touches[0].clientY;
+                const deltaY = touchY - startY; // 計算 Y 軸位移
+                
+                // 根據位移來移動球拍
+                player.y += deltaY * 0.8;
+                player.y = Math.max(0, Math.min(canvas.height - PADDLE_HEIGHT, player.y));
+                
+                startY = touchY; // 更新起始點
+            }, { passive: true });
+        }
+
+
+        // 啟動
+        window.onload = init;
+
+    </script>
+</body>
+</html>
